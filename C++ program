@@ -1,0 +1,224 @@
+#include <WiFi.h>
+#include <ThingSpeak.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <WiFiClientSecure.h>
+#include <UniversalTelegramBot.h>
+
+/* ------------ OLED SETTINGS ------------ */
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+
+/* ------------ PIN DEFINITIONS ------------ */
+#define PULSE_PIN   34
+#define TEMP_PIN    35
+#define BUZZER_PIN  25
+#define GREEN_LED   26
+#define YELLOW_LED  27
+#define RED_LED     14
+
+/* ------------ WIFI ------------ */
+const char* ssid = "Bathrish";
+const char* password = "11111111";
+
+/* ------------ THINGSPEAK ------------ */
+WiFiClient client;
+unsigned long channelID = 3268812;
+const char* writeAPIKey = "K8AW0LWS47W0INH7";
+
+/* ------------ TELEGRAM ------------ */
+#define BOT_TOKEN "8752447559:AAHUvPcB7MmgQxCV9rd9Xz4wJwtG8SL3-GE"
+#define CHAT_ID "6328241633"
+
+WiFiClientSecure telegramClient;
+UniversalTelegramBot bot(BOT_TOKEN, telegramClient);
+
+/* ------------ VARIABLES ------------ */
+int threshold = 1500;
+unsigned long lastBeat = 0;
+int bpm = 0;
+bool alertSent = false;
+
+void setup() {
+
+  Serial.begin(115200);
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+  pinMode(YELLOW_LED, OUTPUT);
+  pinMode(RED_LED, OUTPUT);
+
+  Wire.begin(21,22);
+
+  /* OLED START */
+  if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("OLED not found");
+    while(true);
+  }
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(WHITE);
+
+  display.setCursor(0,0);
+  display.println("Connecting WiFi...");
+  display.display();
+
+  WiFi.begin(ssid,password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  display.clearDisplay();
+  display.setCursor(0,0);
+  display.println("WiFi Connected");
+  display.display();
+
+  telegramClient.setInsecure();
+
+  ThingSpeak.begin(client);
+
+  delay(1500);
+}
+
+void loop() {
+
+  /* -------- TEMPERATURE -------- */
+  int tempValue = analogRead(TEMP_PIN);
+  float voltage = tempValue * (3.3 / 4095.0);
+  float temperature = voltage * 100;
+
+  /* -------- HEART RATE -------- */
+  int pulseValue = analogRead(PULSE_PIN);
+
+  if (pulseValue > threshold) {
+
+    unsigned long now = millis();
+
+    if(now - lastBeat > 300) {
+      bpm = 60000 / (now - lastBeat);
+      lastBeat = now;
+    }
+  }
+
+  Serial.print("Pulse Value: ");
+  Serial.print(pulseValue);
+  Serial.print(" BPM: ");
+  Serial.println(bpm);
+
+  String status;
+
+  /* -------- HEALTH CLASSIFICATION -------- */
+/* -------- HEALTH CLASSIFICATION -------- */
+
+if (bpm >= 15) {
+
+  status = "PULSE DETECTED";
+
+  digitalWrite(RED_LED, HIGH);
+  digitalWrite(YELLOW_LED, LOW);
+  digitalWrite(GREEN_LED, LOW);
+  digitalWrite(BUZZER_PIN, HIGH);
+
+  if(!alertSent){
+
+    String message = "❤️ Pulse Detected\n";
+    message += "Heart Rate: ";
+    message += bpm;
+    message += " BPM\n";
+    message += "Temperature: ";
+    message += temperature;
+    message += " C";
+
+    bot.sendMessage(CHAT_ID, message, "");
+
+    alertSent = true;
+  }
+}
+
+else {
+
+  status = "NO PULSE";
+
+  digitalWrite(GREEN_LED, HIGH);
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(YELLOW_LED, LOW);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  alertSent = false;
+}
+/* -------- HEALTH CLASSIFICATION -------- */
+
+if (temperature > 15) {
+
+  status = "TEMP HIGH";
+
+  digitalWrite(RED_LED, HIGH);
+  digitalWrite(YELLOW_LED, LOW);
+  digitalWrite(GREEN_LED, LOW);
+  digitalWrite(BUZZER_PIN, HIGH);
+
+  if(!alertSent){
+
+    String message = "⚠ TEMPERATURE ALERT ⚠\n";
+    message += "Temperature exceeded threshold\n";
+    message += "Temperature: ";
+    message += temperature;
+    message += " C";
+
+    bot.sendMessage(CHAT_ID, message, "");
+
+    alertSent = true;
+  }
+}
+
+else {
+
+  status = "TEMP NORMAL";
+
+  digitalWrite(GREEN_LED, HIGH);
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(YELLOW_LED, LOW);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  alertSent = false;
+}
+
+  /* -------- OLED DISPLAY -------- */
+
+  display.clearDisplay();
+
+  display.setCursor(0,0);
+  display.print("Temp: ");
+  display.print(temperature);
+  display.println(" C");
+
+  display.setCursor(0,20);
+  display.print("BPM: ");
+  display.println(bpm);
+
+  display.setCursor(0,40);
+  display.print("Status: ");
+  display.println(status);
+
+  display.display();
+
+  /* -------- SEND TO THINGSPEAK -------- */
+
+  ThingSpeak.setField(1, bpm);
+  ThingSpeak.setField(2, temperature);
+
+  int x = ThingSpeak.writeFields(channelID, writeAPIKey);
+
+  if (x == 200) {
+    Serial.println("Data sent to ThingSpeak");
+  } else {
+    Serial.println("ThingSpeak Error");
+  }
+
+  delay(20000);
+}
